@@ -1,7 +1,7 @@
 ---
 name: deviceroy
 description: Audits a mobile app's UI screen by screen for iOS 27 (Liquid Glass) vs Android 17 (Material 3 Expressive) platform fit and produces one plain-language report page per platform (iPhone and Android), published as a private Artifact. Each page lists problems per screen with why they matter and how to fix them, a menu-treatment table, annotated screenshots, a Prototype tab showing each screen before and after the recommended fixes (web prototypes), and implementation guidance checked against installed dependencies. Read-only and deterministic; never edits app code. Use this when someone asks to audit, review, or check an app, prototype, or screens for iOS and Android differences, platform parity, native feel ("does this feel native"), Liquid Glass or Material 3 Expressive adoption, tab bars, toolbars, menus, sheets, or back buttons, or points at a prototype link, canvas, route, or screen and wants platform feedback, even without saying "audit". Works with React Native/Expo, Flutter, Swift, and web prototypes.
-allowed-tools: Read, Grep, Glob, Bash, Artifact
+allowed-tools: Read, Grep, Glob
 ---
 
 # deviceroy: platform UI audit

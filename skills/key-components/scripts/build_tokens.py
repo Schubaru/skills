@@ -430,7 +430,7 @@ def emit_swift(t: Dict[str, Any]) -> str:
         fonts = []
         for role, sizes in s['font'].items():
             for sz, v in sizes.items():
-                fonts.append(f'"{role}.{sz}": DSTextStyle(family: "{v["family"]}", size: {v["size"]}, lineHeight: {v["lineHeight"]}, weight: {v["weight"]}, letterSpacing: {v["letterSpacing"]})')
+                fonts.append(f'"{role}.{sz}": DSTextStyle(family: {json.dumps(v["family"])}, size: {v["size"]}, lineHeight: {v["lineHeight"]}, weight: {v["weight"]}, letterSpacing: {v["letterSpacing"]})')
         elev = ', '.join(f'{k}: DSElevation(color: .black, radius: {v["shadowRadius"]}, y: {v["shadowOffset"]["height"]}, opacity: {v["shadowOpacity"]})' for k, v in s['elevation'].items())
         out.append(f'    public static let {m} = Theme(')
         out.append(f'      colors: Colors(bg: {dict_lit("bg")}, surface: {dict_lit("surface")}, text: {dict_lit("text")}, border: {dict_lit("border")}, icon: {dict_lit("icon")}),')

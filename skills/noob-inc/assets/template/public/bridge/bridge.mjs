@@ -64,8 +64,8 @@ try {
         const d = await waitFor(`/api/bridge/wait?blocker=${r.blockerId}&wait=1`, r.holdSeconds, (x) => x.status && x.status !== "open");
         if (d.status === "resolved") decision = d.decision;
       }
-      if (decision?.answers) decision = { behavior: "allow", updatedInput: { ...payload.tool_input, answers: decision.answers } };
-      if (decision?.behavior) out({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
+      decision = safeDecision(decision, payload.tool_name, payload.tool_input);
+      if (decision) out({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
       break;
     }
     case "Stop": {
@@ -86,6 +86,21 @@ try {
 process.exit(0);
 
 // ---------------------------------------------------------------------------
+
+// The dashboard may say yes or no, never what runs: anything else it sends (updatedInput, updatedPermissions…) is dropped,
+// so a compromised dashboard can approve a pending call but not rewrite its command. Answers only ever fill an AskUserQuestion.
+function safeDecision(d, tool, input) {
+  if (!d || typeof d !== "object") return null;
+  if (d.answers && typeof d.answers === "object") {
+    if (tool !== "AskUserQuestion") return null;
+    const answers = {};
+    for (const [k, v] of Object.entries(d.answers)) if (typeof v === "string") answers[k] = v.slice(0, 2000);
+    return { behavior: "allow", updatedInput: { ...input, answers } };
+  }
+  if (d.behavior === "allow") return { behavior: "allow" };
+  if (d.behavior === "deny") return { behavior: "deny", message: String(d.message ?? "Denied from the dashboard.").slice(0, 500), ...(d.interrupt === true ? { interrupt: true } : {}) };
+  return null;
+}
 
 function normalize(p) {
   const b = {
@@ -293,10 +308,13 @@ function isOurs(group) {
 }
 
 function loadSettings() {
+  if (!fs.existsSync(SETTINGS)) return {};
   try {
     return JSON.parse(fs.readFileSync(SETTINGS, "utf8"));
   } catch {
-    return {};
+    // Never replace a settings file we can't read with one that only holds our hooks.
+    console.error(`N00B Inc: ${SETTINGS} isn't valid JSON, so it was left untouched. Fix it and run this again.`);
+    process.exit(1);
   }
 }
 

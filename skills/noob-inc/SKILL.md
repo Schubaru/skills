@@ -12,7 +12,7 @@ How it works, so you can explain it and fix problems:
 - **Bridge** (`public/bridge/bridge.mjs`): a Claude Code hook script, installed once per machine into `~/.claude/settings.json`. It posts every session event to the app. On the admin side, while the dashboard is open, it holds permission prompts and questions so they can be answered there (Claude's own dialog stays up too, and whichever side answers first wins).
 - **App**: Next.js 15 on Vercel. All state lives in Supabase Postgres in schema `noob`, reached only through a dedicated login role `noob` over the transaction pooler.
 - **Admin side**: GitHub sign-in limited to one allowed account, a sliding 15-minute idle sign-out, a blockers inbox, nudge and stop controls, and settings.
-- **View-only side**: the same office and board with paths, prompts and agents' words removed. Visitors pick a name, emote, and can "harass" an agent or send it for coffee. Those are animations only and never reach an agent.
+- **View-only side**: the same office and board with paths, prompts and agents' words removed, except each session's task line, which is the first 90 characters of its first prompt, and each subagent's task title. Visitors pick a name, emote, and can "harass" an agent or send it for coffee. Those are animations only and never reach an agent.
 
 ## Step 1: Ask what to build
 
@@ -89,7 +89,13 @@ Make a token for this machine and print its install command:
 
 `DATABASE_URL=… node bridge/add-machine.mjs <url> "<machine name>"`
 
-Before running the printed `curl … | sh` command, tell the user it adds N00B Inc hooks to `~/.claude/settings.json`. It keeps their existing hooks and writes a backup to `settings.json.noob-backup`. Then run it. On the admin side, they can add more machines later from Settings → Add machine. In view-only mode, run `add-machine.mjs` again for each machine.
+Before running the printed `curl … | sh` command, tell the user, and wait for their yes:
+
+- It adds N00B Inc hooks for every Claude Code session on this machine to `~/.claude/settings.json`. It keeps their existing hooks and writes a backup to `settings.json.noob-backup`.
+- From then on, each session sends its prompts, tool calls (commands, file paths, and up to 1,500 characters of each value, such as file contents being written), and the agent's last message to their Supabase database. Secrets that pass through a session can end up there, kept for `retain_days` (7 by default).
+- On the admin side, whoever signs in to the dashboard can approve permission prompts on this machine. Their GitHub, Vercel and Supabase accounts now guard the machine, so they should have two-factor sign-in turned on.
+
+Then run it. On the admin side, they can add more machines later from Settings → Add machine. In view-only mode, run `add-machine.mjs` again for each machine.
 
 To remove the bridge: `node ~/.claude/noob-inc/bridge.mjs --uninstall-hooks`.
 

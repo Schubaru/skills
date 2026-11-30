@@ -93,7 +93,7 @@ grep -rnE 'URLSession|URLRequest|https?://|Alamofire|WebSocket|CloudKit|Analytic
 
 h "CANDIDATE HARDCODED SECRETS (verify each by reading the line; many are false positives)"
 grep -rnEi '(api[_-]?key|secret|token|password|bearer|client[_-]?id|access[_-]?key)[[:space:]]*[:=][[:space:]]*"[^"]{8,}"|sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-' --include='*.swift' --include='*.plist' --include='*.xcconfig' --include='*.json' . 2>/dev/null \
-  | grep -vE '/(build|Pods|\.build)/' | sed 's/^/  /' | head -30 || none
+  | grep -vE '/(build|Pods|\.build)/' | sed -E 's/([A-Za-z0-9_+/=-]{4})[A-Za-z0-9_+/=-]{8,}/\1…[redacted]/g; s/^/  /' | head -30 || none
 
 h "PLACEHOLDER / INCOMPLETE CONTENT (guideline 2.1)"
 grep -rniE 'lorem ipsum|placeholder|TODO|FIXME|XXX:|coming soon|not implemented|unimplemented|dummy|test123|example\.com|localhost|fatalError\("' --include='*.swift' . 2>/dev/null \
@@ -137,6 +137,6 @@ echo "  xcode-select: $(xcode-select -p 2>/dev/null)"
 xcodebuild -version 2>/dev/null | sed 's/^/  /'
 echo "  installed iOS SDKs:"; xcodebuild -showsdks 2>/dev/null | grep -i ios | sed 's/^/    /'
 echo "  git HEAD: $(git rev-parse --short HEAD 2>/dev/null || echo 'not a git repo')"
-echo "  uncommitted changes: $(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+echo "  uncommitted changes: $(git -c core.fsmonitor=false status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
 
 printf '\n===== END INVENTORY =====\n'

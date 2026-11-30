@@ -38,6 +38,19 @@ Plugin skills are namespaced, so that one runs as `/ui-surgeon:ui-surgeon`. The 
 
 Or copy a folder into `~/.claude/skills/` yourself.
 
+## What these can touch
+
+Installing runs nothing: there are no hooks, MCP servers or install scripts in the plugins. A skill only acts when you invoke it, and Claude Code still asks before shell commands and file edits you haven't already allowed. Read a skill's `SKILL.md` before you run it.
+
+| Skill | Writes | Network |
+|---|---|---|
+| deviceroy | Its own workspace in `~/.claude/skills/deviceroy-workspace/`, never your project | Publishes the report as a private Artifact |
+| ui-surgeon, last-push | Nothing | None |
+| key-components | `design-system/` in your project | Figma, only if you ask for a push |
+| test-mite | Test files and a coverage report in your project | Publishes findings as a private Artifact |
+| app-store | Safe fixes in your iOS project, plus `app-store-readiness/` | Reads Apple's developer site |
+| noob-inc | A new app folder, and hooks in `~/.claude/settings.json` | Deploys to your own Vercel and Supabase. Once installed, every session sends its prompts and tool calls to that database, and the dashboard can approve permission prompts on your machine. |
+
 ## Credits
 
 ui-surgeon's folder layout follows the B43™ Skill Builder package format. B43™ is a trademark of its owner; these skills are not affiliated with or endorsed by B43.

@@ -194,6 +194,7 @@ Practical rules:
   that works). It's what stops a reader over-reading the blast radius.
 - Make the step id in each walk-log row the link itself. It's already the identifier; giving it a
   second affordance is noise.
+- HTML-escape every string taken from the app, test output or error messages (`& < > " '`), and only emit `http:` or `https:` links. The page gets published, so app text must never become markup.
 - Escape `&` as `&amp;` in HTML attributes, and open in a new tab (`target="_blank"` with
   `rel="noopener"`) so the reader doesn't lose the report.
 

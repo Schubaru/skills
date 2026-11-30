@@ -63,7 +63,7 @@ def run_config(run_dir):
 
 def git(project, *args):
     try:
-        return subprocess.run(["git", "-C", str(project), *args], capture_output=True, text=True, timeout=20).stdout.strip()
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(project), *args], capture_output=True, text=True, timeout=20).stdout.strip()
     except Exception:
         return ""
 

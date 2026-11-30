@@ -114,6 +114,8 @@ def main():
     os.makedirs(a.outdir, exist_ok=True)
     written, skipped = [], []
     for e in entries:
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", str(e.get("name", ""))):
+            sys.exit(f"build_stories: bad component name {e.get('name')!r}")
         path = os.path.join(a.outdir, f"{e['name']}.stories.tsx")
         if os.path.exists(path) and not a.force:
             skipped.append(e["name"]); continue

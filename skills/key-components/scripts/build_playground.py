@@ -411,6 +411,7 @@ def main():
     light_vars = css_vars(t['primitive']) + '\n' + css_vars(t['light'])
     dark_vars = css_vars(t['dark']) if has_dark else ''
     comps_html, render_map = section_components(manifest)
+    render_json = json.dumps(render_map).replace('</', '<\\/')  # a '</script>' in a value can't close the tag
     nav = ''.join(f'<a href="#{i}">{n}</a>' for i, n in [('color', 'Color'), ('type', 'Type'), ('space', 'Space'), ('shape', 'Shape'), ('elevation', 'Elevation'), ('motion', 'Motion'), ('components', 'Components')])
     mode_btns = ''.join(f'<button data-mode="{m}" onclick="setMode(\'{m}\')">{m}</button>' for m in modes)
     doc = f"""<!doctype html>
@@ -436,7 +437,7 @@ def main():
 {section_foundations(t, 'light')}
 {comps_html}
 </main>
-<script>const RENDER={json.dumps(render_map)};{JS}</script>
+<script>const RENDER={render_json};{JS}</script>
 </body></html>
 """
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
