@@ -2,3 +2,4 @@
 __pycache__/
 node_modules/
 skills/*-workspace/
+skills/*/scripts/banned.local

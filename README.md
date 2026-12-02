@@ -4,6 +4,7 @@ Claude Code skills I use every day, packaged so you can too. Each one is a folde
 
 | Skill | What it does |
 |---|---|
+| [don-star](skills/don-star) | A design-review board inside your Vite + React app: live screens, pinned comments, and an agent loop that turns them into code. |
 | [deviceroy](skills/deviceroy) | Screen-by-screen iOS 27 vs Android 17 platform audit, published as plain-language report pages. |
 | [ui-surgeon](skills/ui-surgeon) | A short, reviewable checklist of the UI changes you just made, ready to hand off. |
 | [key-components](skills/key-components) | Builds or reverse-engineers a complete design system: tokens, components, stories, docs. |
@@ -45,6 +46,7 @@ Installing runs nothing: there are no hooks, MCP servers or install scripts in t
 | Skill | Writes | Network |
 |---|---|---|
 | deviceroy | Its own workspace in `~/.claude/skills/deviceroy-workspace/`, never your project | Publishes the report as a private Artifact |
+| don-star | About 180 harness files in your app (board, auth gate, Supabase SQL and functions, Vercel middleware, two GitHub workflows), wired into `main.tsx` and `vite.config` | npm installs the board's dependencies; the board itself runs locally from a JSON file. Optional multi-reviewer mode runs on your own Supabase and Vercel, and its notification emails go through your own Resend key. |
 | ui-surgeon, last-push | Nothing | None |
 | key-components | `design-system/` in your project | Figma, only if you ask for a push |
 | test-mite | Test files and a coverage report in your project | Publishes findings as a private Artifact |

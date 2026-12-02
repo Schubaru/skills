@@ -1,0 +1,1744 @@
+/*
+  Dev mode panel chrome.
+
+  It wears the REVIEW BOARD's design system, not a browser-devtools one (the reviewer,
+  2026-08-13: "less browser dev mode, more a design tool dev mode" → "the ui just looks
+  dated and boring. make it look nicer like a design tool"). On the board the
+  panel renders inside `.rv-root` and inherits every `--rv-*` token, dark theme
+  included; on a bare product route `.rvdev-root` defines the same tokens
+  itself. That block is the only place values repeat, and it copies review.css's
+  LIGHT palette on purpose — the panel must never follow the PRODUCT's theme,
+  or you could never tell whose color you were looking at.
+
+  What makes it read as an inspector rather than a form:
+    · values RIGHT-aligned in a tabular mono column, so numbers line up
+    · groups separated by space, not by a rule under every section
+    · every row is a copy target, with a hover fill that says so
+    · 130ms ease-out on state, the board's own motion
+
+  Every selector is namespaced `rvdev` — the standalone-HTML export filters
+  these rules back out by that substring (dev/export.ts), so the panel can never
+  leak into an artifact a developer receives.
+
+  No Tailwind: the panel has to render correctly while inspecting a page whose
+  own stylesheet is mid-edit.
+*/
+
+.rvdev-root {
+  /* Fallbacks only — inside .rv-root these are already defined and inherited. */
+  --rv-bg: oklch(0.956 0.0045 247.9);
+  --rv-card: oklch(0.9965 0.0017 247.84);
+  --rv-muted: oklch(0.924 0.0058 247.9);
+  --rv-border: oklch(0.9147 0.0063 255.48);
+  --rv-fg: oklch(0.2547 0.0087 255.59);
+  --rv-muted-fg: oklch(0.5611 0.0072 255.5);
+  --rv-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --rv-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --rv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --rv-fast: 130ms;
+
+  /* Selection blue and measurement magenta are deliberately OUTSIDE any
+     product palette: a highlight must never be mistaken for something the
+     screen itself renders. Same reason a design tool's are what they are. */
+  --rvdev-select: #0d99ff;
+  --rvdev-measure: #e5006d;
+  --rvdev-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  /* A pass-through layer: only the panel takes pointer events, so the board
+     underneath keeps every gesture (see overlay.tsx on why there is no
+     event-catching overlay). */
+  pointer-events: none;
+  font: 13px/1.45 "Hanken Grotesk", "Hanken Grotesk Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  color: var(--rv-fg);
+}
+.rvdev-root *,
+.rvdev-root *::before,
+.rvdev-root *::after {
+  box-sizing: border-box;
+}
+/* Zero-specificity reset (:where), the same trick review.css uses — a plain
+   `.rvdev-root button` selector would outrank every single-class component
+   style below and flatten their padding to nothing. */
+:where(.rvdev-root button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+:where(.rvdev-root input) {
+  font: inherit;
+}
+.rvdev-root :focus-visible {
+  outline: 2px solid var(--rvdev-select);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+
+/* On a product route the page gives up the panel's width rather than being
+   covered by it, so responsive layouts reflow honestly. The board doesn't: its
+   canvas is a viewport you pan. */
+html.rvdev-on body {
+  margin-right: var(--rvdev-inset, 400px);
+}
+
+/* ⚠ There is deliberately NO event-catching overlay. One used to cover the
+   board while picking and it ate the wheel and pointerdown events the canvas
+   needs — ⌘-scroll fell through to the browser's own page zoom and panning
+   stopped. Picking listens in the capture phase instead (overlay.tsx), and the
+   crosshair cursor is set inline on each document being picked from, since a
+   framed document has none of these styles. */
+
+/* --- panel ---------------------------------------------------------------- */
+
+.rvdev-panel {
+  pointer-events: auto;
+  /* Above the highlight and measurement layers: the canvas runs on underneath,
+     so a selected element's outline is genuinely partly behind the panel — and
+     an outline drawn across the panel's own controls would be the tool
+     obscuring itself. */
+  z-index: 10;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--rv-card);
+  border-left: 1px solid var(--rv-border);
+  box-shadow: var(--rv-shadow-xl);
+  outline: none;
+}
+.rvdev-panel.is-resizing {
+  user-select: none;
+}
+
+.rvdev-grip {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+  transition: background var(--rv-fast) var(--rv-ease);
+}
+.rvdev-grip:hover {
+  background: color-mix(in oklab, var(--rvdev-select) 45%, transparent);
+}
+
+.rvdev-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 10px 10px 14px;
+}
+.rvdev-brand {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin-right: auto;
+}
+
+/* Icon buttons — quiet by default, solid when armed. */
+.rvdev-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--rv-muted-fg);
+  transition: background var(--rv-fast) var(--rv-ease), color var(--rv-fast) var(--rv-ease);
+}
+.rvdev-btn:hover {
+  background: var(--rv-muted);
+  color: var(--rv-fg);
+}
+.rvdev-btn.is-on {
+  background: var(--rvdev-select);
+  color: #fff;
+}
+.rvdev-btn.is-on:hover {
+  background: color-mix(in oklab, var(--rvdev-select) 88%, #000);
+  color: #fff;
+}
+
+/* The picked element, as its own object: the one thing the whole panel is
+   about, so it gets a surface rather than a line of text. */
+.rvdev-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 10px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 10px;
+  background: var(--rv-muted);
+}
+.rvdev-target-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--rvdev-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rvdev-target-name.is-empty {
+  color: var(--rv-muted-fg);
+  font-family: inherit;
+  font-size: 12.5px;
+}
+.rvdev-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--rv-muted-fg);
+  white-space: nowrap;
+  transition: background var(--rv-fast) var(--rv-ease), color var(--rv-fast) var(--rv-ease);
+}
+.rvdev-ghost:hover {
+  background: var(--rv-card);
+  color: var(--rv-fg);
+}
+.rvdev-ghost.is-done {
+  color: var(--rvdev-select);
+}
+
+/* Tabs: a segmented control on a recessed track, the board's own idiom. */
+.rvdev-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 10px 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--rv-muted);
+}
+.rvdev-tab {
+  flex: 1;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--rv-muted-fg);
+  transition: background var(--rv-fast) var(--rv-ease), color var(--rv-fast) var(--rv-ease), box-shadow var(--rv-fast) var(--rv-ease);
+}
+.rvdev-tab:hover {
+  color: var(--rv-fg);
+}
+.rvdev-tab.is-on {
+  background: var(--rv-card);
+  color: var(--rv-fg);
+  font-weight: 600;
+  box-shadow: var(--rv-shadow-sm);
+}
+
+.rvdev-body {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px 0 32px;
+}
+
+.rvdev-blank {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 56px 28px;
+  text-align: center;
+  color: var(--rv-muted-fg);
+}
+.rvdev-blank svg {
+  opacity: 0.4;
+}
+.rvdev-blank small {
+  font-size: 11.5px;
+  line-height: 1.5;
+  opacity: 0.85;
+}
+
+/* --- groups --------------------------------------------------------------- */
+/* Space, not rules. A hairline under every section made eleven rows read as a
+   form to fill in rather than a spec to read. */
+
+.rvdev-group {
+  padding: 10px 12px 4px;
+}
+.rvdev-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--rv-muted-fg);
+}
+.rvdev-group h3 > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+
+.rvdev-rows {
+  display: grid;
+}
+/* Label left, value right: the alignment that makes a column of numbers
+   readable, and most of why this now reads as an inspector. */
+.rvdev-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 24px;
+  padding: 3px 6px;
+  margin: 0 -6px;
+  width: calc(100% + 12px);
+  border-radius: 6px;
+  text-align: left;
+  transition: background var(--rv-fast) var(--rv-ease);
+}
+button.rvdev-row:hover {
+  background: var(--rv-muted);
+}
+.rvdev-row-key {
+  flex: 0 0 auto;
+  color: var(--rv-muted-fg);
+  font-size: 12px;
+}
+.rvdev-row-value {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-family: var(--rvdev-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rvdev-row-value.is-copied {
+  color: var(--rvdev-select);
+}
+.rvdev-row-token {
+  color: var(--rvdev-select);
+  font-weight: 600;
+}
+
+/* --- breadcrumb ----------------------------------------------------------- */
+
+.rvdev-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 2px;
+}
+.rvdev-crumb {
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--rv-muted-fg);
+  transition: background var(--rv-fast) var(--rv-ease), color var(--rv-fast) var(--rv-ease);
+}
+.rvdev-crumb:hover {
+  background: var(--rv-muted);
+  color: var(--rv-fg);
+}
+/* The owning component — the answer to "what is this" — carries the weight. */
+.rvdev-crumb.is-own {
+  color: var(--rv-fg);
+  font-weight: 650;
+}
+/* A tapped component's page in the catalog (/design-system). */
+.rvdev-docs-link {
+  display: block;
+  margin-top: 6px;
+  color: var(--rvdev-select);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.rvdev-docs-link:hover {
+  text-decoration: underline;
+}
+.rvdev-crumb-sep {
+  color: var(--rv-muted-fg);
+  opacity: 0.45;
+  font-size: 10px;
+}
+
+/* --- swatches, tokens, icons ---------------------------------------------- */
+
+.rvdev-swatch {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+  /* Checkerboard so a transparent or translucent value reads as one. */
+  background-image: linear-gradient(45deg, #c4c4c4 25%, transparent 25%), linear-gradient(-45deg, #c4c4c4 25%, transparent 25%);
+  background-size: 8px 8px;
+}
+.rvdev-color {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  text-align: left;
+  transition: background var(--rv-fast) var(--rv-ease);
+}
+.rvdev-color:hover {
+  background: var(--rv-muted);
+}
+.rvdev-color-body {
+  flex: 1;
+  min-width: 0;
+}
+.rvdev-color-name {
+  display: block;
+  font-family: var(--rvdev-mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rvdev-color-sub {
+  display: block;
+  color: var(--rv-muted-fg);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rvdev-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px;
+  margin: 0 -6px;
+  border-radius: 8px;
+  transition: background var(--rv-fast) var(--rv-ease);
+}
+.rvdev-icon-row:hover {
+  background: var(--rv-muted);
+}
+.rvdev-icon-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.rvdev-icon-preview {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--rv-muted);
+  flex: 0 0 auto;
+}
+.rvdev-icon-row:hover .rvdev-icon-preview {
+  background: var(--rv-card);
+}
+.rvdev-icon-preview svg {
+  width: 17px;
+  height: 17px;
+}
+.rvdev-mono {
+  font-family: var(--rvdev-mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rvdev-sub {
+  color: var(--rv-muted-fg);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rvdev-asset {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 6px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background var(--rv-fast) var(--rv-ease);
+}
+.rvdev-asset:hover {
+  background: var(--rv-muted);
+}
+.rvdev-asset-body {
+  flex: 1;
+  min-width: 0;
+}
+/* The picture itself, small — a path alone doesn't answer "which picture is
+   this?", which is the question the download button gets pressed to settle. */
+.rvdev-asset-thumb {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--rv-muted);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.rvdev-asset:hover .rvdev-asset-thumb {
+  background: var(--rv-card);
+}
+.rvdev-asset-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.rvdev-asset-url {
+  display: block;
+  color: var(--rvdev-select);
+  font-family: var(--rvdev-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+/* Two chips side by side (icon rows, the Files header) — the h3 rule pushes
+   the last child right, so the pair travels as one. */
+.rvdev-row-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+/* --- code ----------------------------------------------------------------- */
+
+.rvdev-seg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 0;
+}
+.rvdev-seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--rv-muted);
+  border-radius: 9px;
+}
+.rvdev-seg-btn {
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  color: var(--rv-muted-fg);
+  transition: background var(--rv-fast) var(--rv-ease), color var(--rv-fast) var(--rv-ease);
+}
+.rvdev-seg-btn:hover {
+  color: var(--rv-fg);
+}
+.rvdev-seg-btn.is-on {
+  background: var(--rv-card);
+  color: var(--rv-fg);
+  font-weight: 650;
+  box-shadow: var(--rv-shadow-sm);
+}
+.rvdev-seg-row .rvdev-copy {
+  margin-left: auto;
+}
+
+.rvdev-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px 0;
+  color: var(--rv-muted-fg);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.rvdev-pre {
+  margin: 9px 12px 0;
+  padding: 11px 12px;
+  background: var(--rv-muted);
+  border-radius: 12px;
+  font-family: var(--rvdev-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  /* pre-wrap, not pre: a Tailwind className runs to 300 characters, and in a
+     400px panel horizontal scrolling would hide most of every line. Wrapping
+     keeps the indentation (so the tree still reads) and loses nothing. */
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 2;
+}
+
+.rvdev-copy {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  color: var(--rv-muted-fg);
+  background: var(--rv-muted);
+  transition: background var(--rv-fast) var(--rv-ease), color var(--rv-fast) var(--rv-ease);
+}
+.rvdev-copy:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.rvdev-copy:hover {
+  background: var(--rv-fg);
+  color: var(--rv-card);
+}
+.rvdev-copy.is-block {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  text-align: left;
+  margin-bottom: 5px;
+}
+.rvdev-copy.is-done {
+  background: var(--rvdev-select);
+  color: #fff;
+}
+
+.rvdev-field {
+  padding: 4px 12px 0;
+}
+.rvdev-input {
+  width: 100%;
+  background: var(--rv-card);
+  border: 1px solid var(--rv-border);
+  border-radius: 8px;
+  color: var(--rv-fg);
+  padding: 6px 9px;
+  font-size: 12px;
+  transition: border-color var(--rv-fast) var(--rv-ease), box-shadow var(--rv-fast) var(--rv-ease);
+}
+.rvdev-input::placeholder {
+  color: var(--rv-muted-fg);
+}
+.rvdev-input:focus {
+  outline: none;
+  border-color: var(--rvdev-select);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--rvdev-select) 18%, transparent);
+}
+.rvdev-input.is-sm {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--rvdev-mono);
+  font-size: 11px;
+  padding: 3px 7px;
+}
+.rvdev-param {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+.rvdev-param .rvdev-row-key {
+  flex: 0 0 84px;
+}
+
+/* Download actions: the two things a developer leaves with. */
+.rvdev-action {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--rv-muted);
+  border-radius: 12px;
+  padding: 11px 12px;
+  margin-bottom: 7px;
+  transition: box-shadow var(--rv-fast) var(--rv-ease), background var(--rv-fast) var(--rv-ease);
+}
+.rvdev-action:hover:not(:disabled) {
+  background: var(--rv-card);
+  box-shadow: 0 0 0 1.5px var(--rvdev-select), var(--rv-shadow-sm);
+}
+.rvdev-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.rvdev-action b {
+  display: block;
+  font-family: var(--rvdev-mono);
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+.rvdev-action span {
+  color: var(--rv-muted-fg);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.rvdev-empty {
+  margin: 2px 0;
+  color: var(--rv-muted-fg);
+  font-size: 12px;
+}
+.rvdev-note {
+  margin: 10px 12px 0;
+  color: var(--rv-muted-fg);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* --- highlight, rulers, measurements -------------------------------------- */
+
+.rvdev-hl {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1;
+}
+.rvdev-hl.is-hover {
+  outline: 1.5px solid var(--rvdev-select);
+  background: color-mix(in oklab, var(--rvdev-select) 9%, transparent);
+}
+.rvdev-hl.is-selected {
+  outline: 1.5px solid var(--rvdev-select);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--rvdev-select) 18%, transparent);
+}
+.rvdev-hl-tag {
+  position: absolute;
+  top: -21px;
+  left: -1px;
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+  background: var(--rvdev-select);
+  color: #fff;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-family: var(--rvdev-mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+  box-shadow: var(--rv-shadow-sm);
+}
+.rvdev-hl-tag em {
+  font-style: normal;
+  opacity: 0.75;
+}
+
+/* a design tool's measurement ink: magenta, dashed, the number in a solid chip so it
+   stays readable over any screen. */
+.rvdev-measure {
+  position: fixed;
+  pointer-events: none;
+  z-index: 2;
+}
+.rvdev-measure.is-x {
+  border-top: 1px dashed var(--rvdev-measure);
+}
+.rvdev-measure.is-y {
+  border-left: 1px dashed var(--rvdev-measure);
+}
+.rvdev-measure-label {
+  position: absolute;
+  background: var(--rvdev-measure);
+  color: #fff;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-family: var(--rvdev-mono);
+  font-size: 9.5px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.rvdev-measure.is-x .rvdev-measure-label {
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -50%);
+}
+.rvdev-measure.is-y .rvdev-measure-label {
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%);
+}
+
+.rvdev-ruler {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1;
+  background: color-mix(in oklab, var(--rv-card) 88%, transparent);
+  backdrop-filter: blur(4px);
+  border: 1px solid var(--rv-border);
+  border-radius: 4px;
+  color: var(--rv-muted-fg);
+  font-family: var(--rvdev-mono);
+  font-size: 9px;
+  overflow: hidden;
+}
+.rvdev-ruler.is-x {
+  height: 15px;
+}
+.rvdev-ruler.is-y {
+  width: 15px;
+}
+.rvdev-tick {
+  position: absolute;
+  opacity: 0.45;
+}
+.rvdev-ruler.is-x .rvdev-tick {
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid currentColor;
+  padding-left: 2px;
+  line-height: 13px;
+}
+.rvdev-ruler.is-y .rvdev-tick {
+  left: 0;
+  right: 0;
+  border-top: 1px solid currentColor;
+  padding-left: 2px;
+  line-height: 10px;
+}
+.rvdev-tick.is-major {
+  opacity: 0.8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rvdev-root *,
+  .rvdev-root *::before,
+  .rvdev-root *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ===========================================================================
+   DESIGN ISLAND + EDITS TRAY (2026-10-13) — a design tool's Design panel on a live element,
+   as its own floating glass island (design-island.tsx), not a tab of the dev panel.
+
+   a design tool's vocabulary, not a form's: 11.5px section titles, 28px fields that read as
+   values rather than inputs (a quiet fill, a hairline on hover, the selection blue on
+   focus), an icon or a letter at the left of every number as the scrub handle, two
+   fields to a row, and one column of 28px toggles at the right edge.
+   Component purple is a design tool's own: an edit that reaches every instance must look
+   different from one that reaches one element, in the frame AND in the panel.
+   =========================================================================== */
+
+.rvdev-root {
+  --rvdev-component: #7b61ff;
+  --rvdev-inside: #c47f00;
+}
+
+/* The panel arrives from the right, once, and the board's stage makes room in step. */
+.rvdev-panel {
+  animation: rvdev-slide-in 280ms var(--rv-ease);
+}
+@keyframes rvdev-slide-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* --- selection: handles, scope colour, the landing pulse ------------------- */
+
+.rvdev-hl.is-selected {
+  animation: rvdev-land 520ms var(--rv-ease);
+}
+@keyframes rvdev-land {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--rvdev-select) 55%, transparent); }
+  100% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--rvdev-select) 18%, transparent); }
+}
+.rvdev-hl.is-selected.is-component {
+  outline-color: var(--rvdev-component);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--rvdev-component) 18%, transparent);
+}
+.rvdev-hl.is-selected.is-component .rvdev-hl-tag,
+.rvdev-hl.is-selected.is-component .rvdev-hl-handle { background: var(--rvdev-component); }
+.rvdev-hl.is-selected.is-inside { outline-style: dashed; outline-color: var(--rvdev-inside); box-shadow: none; }
+.rvdev-hl.is-selected.is-inside .rvdev-hl-tag { background: var(--rvdev-inside); }
+.rvdev-hl-handle {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background: var(--rvdev-select);
+  border: 1.5px solid #fff;
+  border-radius: 1.5px;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.25);
+}
+.rvdev-hl-handle.is-tl { left: -4px; top: -4px; }
+.rvdev-hl-handle.is-tr { right: -4px; top: -4px; }
+.rvdev-hl-handle.is-br { right: -4px; bottom: -4px; }
+.rvdev-hl-handle.is-bl { left: -4px; bottom: -4px; }
+.rvdev-hl-scope {
+  padding: 0 4px;
+  margin-left: -2px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.22);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 9px;
+}
+
+/* --- the Design island: tokens ------------------------------------------- */
+
+/* Glass that reads in both board themes: a translucent card over a heavy backdrop blur, a
+   bright top edge and a hairline rim. Fields are tinted from the FOREGROUND, not a fixed
+   grey, so they sit on the glass in light and dark alike. */
+.rvdev-root {
+  --rvdev-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --rvdev-glass: color-mix(in oklab, var(--rv-card) 72%, transparent);
+  --rvdev-glass-strong: color-mix(in oklab, var(--rv-card) 92%, transparent);
+  --rvdev-glass-hi: rgb(255 255 255 / 0.7);
+  --rvdev-glass-rim: rgb(255 255 255 / 0.4);
+  --rvdev-line: color-mix(in oklab, var(--rv-fg) 8%, transparent);
+  --rvdev-line-strong: color-mix(in oklab, var(--rv-fg) 15%, transparent);
+  --rvdev-field: color-mix(in oklab, var(--rv-fg) 5%, transparent);
+  --rvdev-field-hover: color-mix(in oklab, var(--rv-fg) 9%, transparent);
+  --rvdev-raised: var(--rv-card);
+  /* Small coloured text needs more contrast than the raw selection hue gives on glass. */
+  --rvdev-select-ink: color-mix(in oklab, var(--rvdev-select) 70%, var(--rv-fg));
+  --rvdev-component-ink: color-mix(in oklab, var(--rvdev-component) 78%, var(--rv-fg));
+  --rvdev-inside-ink: color-mix(in oklab, var(--rvdev-inside) 75%, var(--rv-fg));
+  --rvdev-island-shadow:
+    0 0 0 0.5px color-mix(in oklab, var(--rv-fg) 14%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.04),
+    0 10px 28px -8px rgb(0 0 0 / 0.16),
+    0 28px 64px -16px rgb(0 0 0 / 0.18);
+}
+/* The island follows the BOARD's theme (it floats on the canvas, not on the product).
+   Dev mode's panel keeps its own light palette; only the design root opts in. */
+.rv-root.is-dark .rvdev-design-root {
+  color-scheme: dark;
+  --rv-card: oklch(0.2621 0.0064 255.5);
+  --rv-muted: oklch(0.3079 0.0068 255.5);
+  --rv-border: oklch(0.3608 0.0072 255.5);
+  --rv-fg: oklch(0.9435 0.0043 247.9);
+  --rv-muted-fg: oklch(0.6968 0.0072 255.5);
+  --rv-muted-strong: oklch(0.7565 0.0072 255.5);
+  --rv-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --rv-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.45), 0 8px 10px -6px rgb(0 0 0 / 0.45);
+  --rvdev-glass: color-mix(in oklab, var(--rv-card) 74%, transparent);
+  --rvdev-glass-strong: color-mix(in oklab, var(--rv-card) 94%, transparent);
+  --rvdev-glass-hi: rgb(255 255 255 / 0.12);
+  --rvdev-glass-rim: rgb(255 255 255 / 0.07);
+  --rvdev-raised: color-mix(in oklab, var(--rv-fg) 16%, var(--rv-card));
+  --rvdev-island-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 0.1),
+    0 10px 28px -8px rgb(0 0 0 / 0.5),
+    0 28px 64px -16px rgb(0 0 0 / 0.5);
+}
+
+/* --- the island ----------------------------------------------------------- */
+
+.rvdev-island {
+  position: fixed;
+  /* Above the tray: its menus and the colour picker live in this stacking context. */
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 16px;
+  color: var(--rv-fg);
+  pointer-events: auto;
+  isolation: isolate;
+  outline: none;
+  box-shadow: var(--rvdev-island-shadow);
+  animation: rvdev-island-in 360ms var(--rvdev-ease-out);
+  transition: box-shadow 220ms var(--rvdev-ease-out), scale 220ms var(--rvdev-ease-out);
+}
+/* The glass lives on a pseudo-element, never the island itself: a backdrop-filter on the
+   island would make it the containing block for every `position: fixed` menu and picker
+   inside it, and they would be clipped by its scroll. */
+.rvdev-island::before,
+.rvdev-pop::before,
+.rvdev-tray::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--rvdev-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+  box-shadow: inset 0 1px 0 var(--rvdev-glass-hi), inset 0 0 0 1px var(--rvdev-glass-rim);
+  pointer-events: none;
+}
+.rvdev-island.is-dragging {
+  scale: 1.012;
+  box-shadow:
+    0 0 0 0.5px color-mix(in oklab, var(--rv-fg) 16%, transparent),
+    0 18px 40px -10px rgb(0 0 0 / 0.24),
+    0 40px 80px -20px rgb(0 0 0 / 0.22);
+}
+.rvdev-root .rvdev-island:focus-visible { outline: none; border-radius: 16px; box-shadow: var(--rvdev-island-shadow), 0 0 0 2px var(--rvdev-select); }
+@keyframes rvdev-island-in {
+  from { opacity: 0; transform: translateY(-8px) scale(0.97); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+.rvdev-island-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 8px 8px 8px 16px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.rvdev-island.is-dragging .rvdev-island-head { cursor: grabbing; }
+.rvdev-island-grabber {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 32px;
+  height: 3px;
+  margin-left: -16px;
+  border-radius: 2px;
+  background: var(--rvdev-line-strong);
+  opacity: 0;
+  transition: opacity 180ms var(--rvdev-ease-out);
+}
+.rvdev-island-head:hover .rvdev-island-grabber,
+.rvdev-island.is-dragging .rvdev-island-grabber { opacity: 1; }
+.rvdev-island-title {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.rvdev-island-title b {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rvdev-island-title code {
+  flex: 0 0 auto;
+  font-family: var(--rvdev-mono);
+  font-size: 10.5px;
+  color: var(--rv-muted-fg);
+}
+.rvdev-island.is-empty .rvdev-island-title { flex-direction: column; align-items: flex-start; gap: 1px; }
+.rvdev-island-title small { font-size: 11.5px; color: var(--rv-muted-fg); }
+.rvdev-island-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--rv-muted-strong);
+  transition: background 140ms var(--rvdev-ease-out), color 140ms var(--rvdev-ease-out), scale 140ms var(--rvdev-ease-out);
+}
+.rvdev-island-btn:hover { background: var(--rvdev-field-hover); color: var(--rv-fg); }
+.rvdev-island-btn:active { scale: 0.92; }
+.rvdev-island-btn.is-on { color: var(--rvdev-select-ink); background: color-mix(in oklab, var(--rvdev-select) 14%, transparent); }
+
+/* Nothing selected: the island is its header. A selection opens the body by animating the
+   grid row from 0fr to 1fr, so the height eases to whatever the panel needs. */
+.rvdev-island-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 1fr;
+  border-top: 1px solid var(--rvdev-line);
+  transition: grid-template-rows 320ms var(--rvdev-ease-out), border-color 200ms;
+}
+.rvdev-island.is-empty .rvdev-island-body { grid-template-rows: 0fr; border-top-color: transparent; }
+.rvdev-island-scroll {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px 14px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rvdev-line-strong) transparent;
+}
+
+/* --- inside the island: scope, sections, rows ------------------------------ */
+
+.rvdev-design { display: flex; flex-direction: column; }
+.rvdev-design.is-readonly .rvdev-dsection { opacity: 0.5; }
+.rvdev-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0 10px;
+}
+.rvdev-scope-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--rvdev-select-ink);
+  background: color-mix(in oklab, var(--rvdev-select) 12%, transparent);
+}
+.rvdev-scope.is-component .rvdev-scope-pill { color: var(--rvdev-component-ink); background: color-mix(in oklab, var(--rvdev-component) 13%, transparent); }
+.rvdev-scope.is-inside .rvdev-scope-pill { color: var(--rvdev-inside-ink); background: color-mix(in oklab, var(--rvdev-inside) 14%, transparent); }
+.rvdev-scope.is-none .rvdev-scope-pill { color: var(--rv-muted-strong); background: var(--rvdev-field); }
+.rvdev-scope-at {
+  min-width: 0;
+  font-family: var(--rvdev-mono);
+  font-size: 10.5px;
+  color: var(--rv-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rvdev-design-blocked { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-bottom: 2px; }
+.rvdev-design-blocked p { margin: 0 0 4px; font-size: 12px; line-height: 1.5; color: var(--rv-muted-strong); }
+.rvdev-dbtn {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rv-fg);
+  background: var(--rvdev-field);
+  text-decoration: none;
+  transition: background 140ms var(--rvdev-ease-out), scale 140ms var(--rvdev-ease-out);
+}
+.rvdev-dbtn:hover { background: var(--rvdev-field-hover); }
+.rvdev-dbtn:active { scale: 0.97; }
+.rvdev-dbtn.is-primary { color: #fff; background: var(--rvdev-select); }
+.rvdev-dbtn.is-primary:hover { background: color-mix(in oklab, var(--rvdev-select) 88%, #000); }
+
+.rvdev-dsection { padding: 12px 0 14px; border-top: 1px solid var(--rvdev-line); }
+.rvdev-dsection:last-child { padding-bottom: 2px; }
+.rvdev-dsection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  margin-bottom: 8px;
+}
+.rvdev-dsection-head h3 { margin: 0; font-size: 11.5px; font-weight: 650; color: var(--rv-fg); }
+.rvdev-drow { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.rvdev-drow:last-child { margin-bottom: 0; }
+.rvdev-drow > .rvdev-num,
+.rvdev-drow > .rvdev-size,
+.rvdev-drow > .rvdev-menu,
+.rvdev-drow > .rvdev-dseg,
+.rvdev-drow > .rvdev-field-spacer { flex: 1 1 0; min-width: 0; }
+.rvdev-pad-grid { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.rvdev-dempty { margin: 0; font-size: 11.5px; color: var(--rv-muted-fg); }
+.rvdev-type-family {
+  margin-bottom: 6px;
+  padding: 0 10px;
+  height: 28px;
+  line-height: 28px;
+  border-radius: 7px;
+  background: var(--rvdev-field);
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- fields ------------------------------------------------------------------ */
+
+.rvdev-num {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--rvdev-field);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background 140ms var(--rvdev-ease-out), box-shadow 140ms var(--rvdev-ease-out);
+}
+.rvdev-num:hover { box-shadow: inset 0 0 0 1px var(--rvdev-line-strong); }
+.rvdev-num:focus-within,
+.rvdev-num.is-scrubbing { background: var(--rvdev-raised); box-shadow: inset 0 0 0 1.5px var(--rvdev-select); }
+.rvdev-num.is-readonly { box-shadow: none; }
+.rvdev-num.is-readonly .rvdev-num-input { color: var(--rv-muted-fg); }
+.rvdev-num-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 100%;
+  color: var(--rv-muted-fg);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+  transition: color 140ms var(--rvdev-ease-out);
+}
+.rvdev-num:hover .rvdev-num-icon { color: var(--rv-muted-strong); }
+.rvdev-num.is-scrubbing .rvdev-num-icon { color: var(--rvdev-select); }
+.rvdev-num.is-readonly .rvdev-num-icon { cursor: default; color: var(--rv-muted-fg); }
+.rvdev-num-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  height: 100%;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--rv-fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  caret-color: var(--rvdev-select);
+}
+.rvdev-root :focus-visible.rvdev-num-input { outline: none; }
+.rvdev-num-input::selection { background: color-mix(in oklab, var(--rvdev-select) 30%, transparent); }
+.rvdev-num-unit { padding-right: 9px; font-size: 10.5px; color: var(--rv-muted-fg); }
+
+.rvdev-size { display: flex; align-items: center; gap: 2px; }
+.rvdev-size > .rvdev-num { flex: 1 1 0; min-width: 0; border-radius: 7px 3px 3px 7px; }
+.rvdev-size > .rvdev-menu { flex: 0 0 auto; width: 52px; padding: 0 4px 0 7px; border-radius: 3px 7px 7px 3px; font-size: 10.5px; color: var(--rv-muted-strong); }
+
+.rvdev-menu {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px 0 10px;
+  border-radius: 7px;
+  background: var(--rvdev-field);
+  color: var(--rv-fg);
+  font-size: 11.5px;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background 140ms var(--rvdev-ease-out), box-shadow 140ms var(--rvdev-ease-out);
+}
+.rvdev-menu:hover { box-shadow: inset 0 0 0 1px var(--rvdev-line-strong); }
+.rvdev-menu.is-open { background: var(--rvdev-raised); box-shadow: inset 0 0 0 1.5px var(--rvdev-select); }
+.rvdev-root :focus-visible.rvdev-menu { outline: none; box-shadow: inset 0 0 0 1.5px var(--rvdev-select); }
+.rvdev-menu-value { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rvdev-menu.is-mono .rvdev-menu-value { font-family: var(--rvdev-mono); font-size: 11px; }
+.rvdev-menu-caret { flex: 0 0 auto; color: var(--rv-muted-fg); transition: transform 200ms var(--rvdev-ease-out); }
+.rvdev-menu.is-open .rvdev-menu-caret { transform: rotate(180deg); }
+
+.rvdev-dseg {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--rvdev-field);
+}
+.rvdev-dseg-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px - (var(--n) - 1) * 2px) / var(--n));
+  border-radius: 6px;
+  background: var(--rvdev-raised);
+  box-shadow: 0 0 0 0.5px var(--rvdev-line-strong), 0 1px 2px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.05);
+  transform: translateX(calc(var(--i) * (100% + 2px)));
+  transition: transform 280ms var(--rvdev-ease-out), opacity 160ms;
+}
+.rvdev-dseg-thumb.is-none { opacity: 0; }
+.rvdev-dseg-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--rv-muted-fg);
+  transition: color 160ms var(--rvdev-ease-out);
+}
+.rvdev-dseg-btn:hover { color: var(--rv-fg); }
+.rvdev-dseg-btn.is-on { color: var(--rv-fg); }
+
+.rvdev-dtoggle,
+.rvdev-dadd {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--rv-muted-strong);
+  transition: background 140ms var(--rvdev-ease-out), color 140ms var(--rvdev-ease-out), scale 140ms var(--rvdev-ease-out);
+}
+.rvdev-dtoggle:hover,
+.rvdev-dadd:hover { background: var(--rvdev-field-hover); color: var(--rv-fg); }
+.rvdev-dtoggle:active,
+.rvdev-dadd:active { scale: 0.9; }
+.rvdev-dtoggle.is-on { background: color-mix(in oklab, var(--rvdev-select) 14%, transparent); color: var(--rvdev-select-ink); }
+.rvdev-dtoggle-spacer { flex: 0 0 28px; }
+.rvdev-dsection-head .rvdev-dadd { width: 24px; height: 24px; margin-right: -4px; }
+
+.rvdev-check {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--rv-fg);
+  cursor: pointer;
+  user-select: none;
+}
+.rvdev-check input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.rvdev-check-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  color: transparent;
+  background: var(--rvdev-field);
+  box-shadow: inset 0 0 0 1.25px var(--rvdev-line-strong);
+  transition: background 160ms var(--rvdev-ease-out), box-shadow 160ms var(--rvdev-ease-out);
+}
+.rvdev-check-box path { stroke-dasharray: 12; stroke-dashoffset: 12; transition: stroke-dashoffset 220ms var(--rvdev-ease-out); }
+.rvdev-check input:checked + .rvdev-check-box { background: var(--rvdev-select); color: #fff; box-shadow: none; }
+.rvdev-check input:checked + .rvdev-check-box path { stroke-dashoffset: 0; }
+.rvdev-check input:focus-visible + .rvdev-check-box { outline: 2px solid var(--rvdev-select); outline-offset: 2px; }
+
+/* --- paint rows ------------------------------------------------------------- */
+
+.rvdev-paint { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.rvdev-paint:last-child { margin-bottom: 0; }
+.rvdev-paint-swatch {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px 0 6px;
+  border-radius: 7px;
+  background: var(--rvdev-field);
+  color: var(--rv-fg);
+  text-align: left;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background 140ms var(--rvdev-ease-out), box-shadow 140ms var(--rvdev-ease-out);
+}
+.rvdev-paint-swatch:hover { box-shadow: inset 0 0 0 1px var(--rvdev-line-strong); }
+.rvdev-paint-swatch.is-open { background: var(--rvdev-raised); box-shadow: inset 0 0 0 1.5px var(--rvdev-select); }
+.rvdev-paint > .rvdev-num { flex: 0 0 72px; }
+.rvdev-paint-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--rvdev-mono); font-size: 11px; }
+.rvdev-swatch {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  /* The colour over a checkerboard, so a translucent paint reads as translucent. */
+  background:
+    linear-gradient(var(--c), var(--c)),
+    repeating-conic-gradient(#d4d4d4 0 25%, #fff 0 50%) 0 0 / 6px 6px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+  transition: background 120ms;
+}
+.rvdev-swatch.is-lg { width: 32px; height: 32px; border-radius: 9px; }
+
+.rvdev-effect {
+  padding: 6px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--rv-fg) 2.5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--rvdev-line);
+  transition: opacity 160ms;
+}
+.rvdev-effect:last-child { margin-bottom: 0; }
+.rvdev-effect > .rvdev-drow:last-child,
+.rvdev-effect > .rvdev-paint:last-child { margin-bottom: 0; }
+.rvdev-effect.is-off > :not(:first-child) { opacity: 0.45; }
+
+/* --- popovers: menus and the colour picker -------------------------------- */
+
+.rvdev-pop {
+  position: fixed;
+  z-index: 30;
+  isolation: isolate;
+  pointer-events: auto;
+  border-radius: 12px;
+  color: var(--rv-fg);
+  box-shadow:
+    0 0 0 0.5px color-mix(in oklab, var(--rv-fg) 16%, transparent),
+    0 4px 10px -2px rgb(0 0 0 / 0.08),
+    0 18px 40px -10px rgb(0 0 0 / 0.24);
+  transform-origin: top left;
+  animation: rvdev-pop-in 200ms var(--rvdev-ease-out);
+}
+.rvdev-pop::before { background: var(--rvdev-glass-strong); }
+.rvdev-pop.is-up { transform-origin: bottom left; }
+@keyframes rvdev-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+}
+.rvdev-pop.is-up { animation-name: rvdev-pop-up; }
+@keyframes rvdev-pop-up {
+  from { opacity: 0; transform: translateY(4px) scale(0.97); }
+}
+
+.rvdev-menu-list { max-height: 320px; overflow-y: auto; padding: 4px; outline: none; }
+.rvdev-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: default;
+}
+.rvdev-menu-item.is-active { background: var(--rvdev-select); color: #fff; }
+.rvdev-menu-check { flex: 0 0 auto; opacity: 0; }
+.rvdev-menu-item.is-current .rvdev-menu-check { opacity: 1; }
+.rvdev-menu-detail { margin-left: auto; padding-left: 16px; font-family: var(--rvdev-mono); font-size: 10.5px; color: var(--rv-muted-fg); }
+.rvdev-menu-item.is-active .rvdev-menu-detail { color: rgb(255 255 255 / 0.78); }
+
+.rvdev-picker { display: flex; flex-direction: column; }
+.rvdev-picker-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 10px; }
+.rvdev-picker-now { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rvdev-picker-now b { font-family: var(--rvdev-mono); font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rvdev-picker-now span { font-family: var(--rvdev-mono); font-size: 10.5px; color: var(--rv-muted-fg); text-transform: uppercase; }
+.rvdev-picker-search {
+  margin: 0 10px 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--rvdev-field);
+  color: var(--rv-fg);
+  font-size: 12px;
+  outline: none;
+  caret-color: var(--rvdev-select);
+}
+.rvdev-picker-search::placeholder { color: var(--rv-muted-fg); }
+.rvdev-root :focus-visible.rvdev-picker-search,
+.rvdev-picker-search:focus { outline: none; background: var(--rvdev-raised); box-shadow: inset 0 0 0 1.5px var(--rvdev-select); }
+.rvdev-picker-body { min-height: 0; overflow-y: auto; padding: 0 10px 12px; scrollbar-width: thin; scrollbar-color: var(--rvdev-line-strong) transparent; }
+.rvdev-picker-family-name { margin: 10px 0 6px; font-size: 10.5px; font-weight: 600; text-transform: capitalize; color: var(--rv-muted-strong); }
+.rvdev-picker-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+.rvdev-picker-swatch {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+  transition: transform 140ms var(--rvdev-ease-out), box-shadow 140ms var(--rvdev-ease-out);
+}
+.rvdev-picker-swatch:hover,
+.rvdev-picker-swatch:focus-visible { z-index: 1; transform: scale(1.2); box-shadow: 0 0 0 2px var(--rv-card), 0 3px 8px rgb(0 0 0 / 0.22); outline: none; }
+.rvdev-picker-swatch.is-on { box-shadow: 0 0 0 2px var(--rv-card), 0 0 0 3.5px var(--rvdev-select); }
+
+/* --- the selection on the canvas -------------------------------------------- */
+
+.rvdev-sel { position: fixed; z-index: 1; pointer-events: none; --c: var(--rvdev-select); }
+.rvdev-sel.is-component { --c: var(--rvdev-component); }
+.rvdev-sel.is-inside { --c: var(--rvdev-inside); }
+.rvdev-sel.is-none { --c: var(--rv-muted-strong); }
+.rvdev-sel.is-hover { outline: 1px solid var(--rvdev-select); outline-offset: 0; }
+.rvdev-sel.is-selected {
+  outline: 1.5px solid var(--c);
+  animation: rvdev-sel-land 420ms var(--rvdev-ease-out);
+}
+.rvdev-sel.is-inside.is-selected { outline-style: dashed; }
+/* A new selection lands: a soft ring contracts onto the outline, once. */
+@keyframes rvdev-sel-land {
+  from { box-shadow: 0 0 0 6px color-mix(in oklab, var(--c) 0%, transparent); }
+  40% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--c) 28%, transparent); }
+  to { box-shadow: 0 0 0 0 color-mix(in oklab, var(--c) 0%, transparent); }
+}
+.rvdev-sel.is-glide {
+  transition:
+    left 240ms var(--rvdev-ease-out),
+    top 240ms var(--rvdev-ease-out),
+    width 240ms var(--rvdev-ease-out),
+    height 240ms var(--rvdev-ease-out);
+}
+.rvdev-sel-handle {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px var(--c), 0 1px 2px rgb(0 0 0 / 0.2);
+}
+.rvdev-sel-handle.is-tl { left: -4px; top: -4px; }
+.rvdev-sel-handle.is-tr { right: -4px; top: -4px; }
+.rvdev-sel-handle.is-br { right: -4px; bottom: -4px; }
+.rvdev-sel-handle.is-bl { left: -4px; bottom: -4px; }
+.rvdev-sel-name,
+.rvdev-sel-size {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--c);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+}
+.rvdev-sel-name { bottom: calc(100% + 6px); left: -0.75px; }
+.rvdev-sel-size { top: calc(100% + 7px); left: 50%; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+
+/* The tray wears the island's glass when the Design tool is what put it there. */
+.rvdev-design-root .rvdev-tray { background: transparent; border-color: transparent; isolation: isolate; box-shadow: var(--rvdev-island-shadow); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rvdev-island,
+  .rvdev-pop,
+  .rvdev-sel.is-selected { animation: none; }
+  .rvdev-sel.is-glide,
+  .rvdev-dseg-thumb,
+  .rvdev-island-body,
+  .rvdev-check-box path { transition: none; }
+}
+
+
+/* --- the edits tray --------------------------------------------------------- */
+
+.rvdev-tray {
+  position: fixed;
+  z-index: 11;
+  left: calc(50% - var(--rvdev-inset, 0px) / 2);
+  /* Above the board's toolbar dock, which owns the bottom edge. */
+  bottom: 74px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 252px;
+  max-width: min(480px, calc(100vw - var(--rvdev-inset, 0px) - 32px));
+  border-radius: 999px;
+  background: var(--rv-card);
+  border: 1px solid var(--rv-border);
+  box-shadow: var(--rv-shadow-xl);
+  pointer-events: auto;
+  animation: rvdev-tray-in 320ms var(--rv-ease);
+  transition: border-radius var(--rv-fast) var(--rv-ease);
+}
+.rvdev-tray.is-open { border-radius: 14px; }
+@keyframes rvdev-tray-in {
+  from { transform: translate(-50%, 12px); opacity: 0; }
+  to { transform: translate(-50%, 0); opacity: 1; }
+}
+.rvdev-tray-bar { display: flex; align-items: center; gap: 6px; padding: 5px 5px 5px 6px; }
+.rvdev-tray-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--rv-fg);
+  transition: background var(--rv-fast) var(--rv-ease);
+}
+.rvdev-tray-count:hover { background: var(--rv-muted); }
+.rvdev-tray-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--rvdev-select);
+  color: #fff;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  animation: rvdev-badge 240ms var(--rv-ease);
+}
+@keyframes rvdev-badge {
+  0% { transform: scale(0.7); }
+  60% { transform: scale(1.12); }
+  100% { transform: none; }
+}
+.rvdev-tray-caret { color: var(--rv-muted-fg); }
+.rvdev-tray-ghost {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--rv-muted-strong);
+  white-space: nowrap;
+  transition: background var(--rv-fast) var(--rv-ease), color var(--rv-fast) var(--rv-ease);
+}
+.rvdev-tray-ghost:hover { background: var(--rv-muted); color: var(--rv-fg); }
+.rvdev-tray-cta {
+  height: 28px;
+  padding: 0 13px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--rvdev-select);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  transition: background var(--rv-fast) var(--rv-ease), transform var(--rv-fast) var(--rv-ease);
+}
+.rvdev-tray-cta:hover { background: color-mix(in oklab, var(--rvdev-select) 88%, #000); }
+.rvdev-tray-cta:active { transform: scale(0.98); }
+.rvdev-tray-cta:disabled { opacity: 0.6; }
+.rvdev-tray-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 6px 2px;
+  max-height: 44vh;
+  overflow: auto;
+  border-bottom: 1px solid var(--rv-border);
+}
+.rvdev-tray-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 6px 7px 8px;
+  border-radius: 9px;
+  transition: background var(--rv-fast) var(--rv-ease);
+}
+.rvdev-tray-item:hover { background: var(--rv-muted); }
+.rvdev-tray-scope {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--rvdev-select);
+}
+.rvdev-tray-item.is-component .rvdev-tray-scope { background: var(--rvdev-component); }
+.rvdev-tray-what { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rvdev-tray-el { font-family: var(--rvdev-mono); font-size: 10.5px; color: var(--rv-muted-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rvdev-tray-change { font-size: 12px; color: var(--rv-fg); }
+.rvdev-tray-change s { color: var(--rv-muted-fg); }
+.rvdev-tray-change b { font-weight: 650; }
+.rvdev-tray-classes { display: flex; flex-wrap: wrap; gap: 4px; font-family: var(--rvdev-mono); font-size: 10.5px; }
+.rvdev-tray-classes s { color: var(--rv-muted-fg); }
+.rvdev-tray-classes b { font-weight: 600; color: var(--rvdev-select); }
+.rvdev-tray-item.is-component .rvdev-tray-classes b { color: var(--rvdev-component); }
+.rvdev-tray-foot { display: flex; align-items: center; gap: 8px; padding: 4px 4px 2px; }
+.rvdev-tray-error { font-size: 11.5px; color: var(--rv-accent); }
+.rvdev-tray.is-done {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 14px;
+  max-width: min(560px, calc(100vw - var(--rvdev-inset, 0px) - 32px));
+}
+.rvdev-tray-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--rv-good); flex: 0 0 auto; }
+.rvdev-tray-text { font-size: 12px; color: var(--rv-fg); line-height: 1.4; }
+.rvdev-tray-text code { font-family: var(--rvdev-mono); font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--rv-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rvdev-panel, .rvdev-hl.is-selected, .rvdev-picker, .rvdev-tray, .rvdev-tray-badge { animation: none; }
+}
+
+/* --- edit scope: Instance | Global (design-system components), a shared line ---------- */
+.rvdev-sel.is-shared { --c: var(--rvdev-inside); }
+/* Global reaches every instance: a standing halo, so the canvas says it as loudly as the panel. */
+.rvdev-sel.is-selected.is-global { box-shadow: 0 0 0 3px color-mix(in oklab, var(--c) 22%, transparent); }
+.rvdev-scope.is-shared .rvdev-scope-pill { color: var(--rvdev-inside-ink); background: color-mix(in oklab, var(--rvdev-inside) 14%, transparent); }
+.rvdev-scope-switch {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--rvdev-field);
+}
+.rvdev-scope-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 9px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--rv-muted-fg);
+  cursor: pointer;
+  transition: background 160ms var(--rvdev-ease-out), color 160ms var(--rvdev-ease-out);
+}
+.rvdev-scope-switch button:hover { color: var(--rv-fg); }
+/* The chosen side lifts and goes bold, not only purple (design-system rule 6). */
+.rvdev-scope-switch button.is-on {
+  font-weight: 700;
+  color: var(--rvdev-component-ink);
+  background: var(--rvdev-raised);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--rvdev-component) 30%, transparent), 0 1px 2px rgb(0 0 0 / 0.08);
+}
+.rvdev-scope-switch button:focus-visible { outline: 2px solid var(--rvdev-component); outline-offset: 1px; }
+.rvdev-scope-tip {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 9px 8px 9px 11px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--rvdev-component-ink);
+  background: color-mix(in oklab, var(--rvdev-component) 11%, var(--rvdev-raised));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rvdev-component) 24%, transparent);
+  animation: rvdev-tip-in 220ms var(--rvdev-ease-out);
+}
+/* The arrow points up at the switch it explains. */
+.rvdev-scope-tip::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 92px;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: inherit;
+  box-shadow: inset 1px 1px 0 0 color-mix(in oklab, var(--rvdev-component) 24%, transparent);
+}
+.rvdev-scope-tip p { margin: 0; flex: 1; color: var(--rv-fg); }
+.rvdev-scope-tip b { color: var(--rvdev-component-ink); }
+.rvdev-scope-tip .rvdev-tray-ghost { flex: 0 0 auto; }
+.rvdev-scope-note { margin: -4px 0 10px; font-size: 11px; line-height: 1.45; color: var(--rv-muted-fg); }
+@keyframes rvdev-tip-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) {
+  .rvdev-scope-tip { animation: none; }
+  .rvdev-scope-switch button { transition: none; }
+}
+.rvdev-tray-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 6px 4px 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--rv-fg);
+}
+.rvdev-tray-note code { font-family: var(--rvdev-mono); font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--rv-muted); }
+.rvdev-tray:has(.rvdev-tray-note) { border-radius: 14px; }
+.rvdev-tray-queue { margin-left: auto; font-size: 11.5px; color: var(--rv-muted-fg); }

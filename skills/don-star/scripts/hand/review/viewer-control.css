@@ -1,0 +1,52 @@
+/* The viewer control on the app's own pages (viewer-control.tsx): a quiet cluster in the
+   bottom-left corner, the board's own pills on a card so they read over any page. */
+.rv-viewer {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 70;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  padding: 6px;
+  border-radius: 999px;
+  background: var(--rv-card);
+  box-shadow: 0 1px 2px oklch(0 0 0 / 0.08), 0 8px 24px oklch(0 0 0 / 0.12);
+  height: auto;
+  font-size: 13px;
+}
+.rv-viewer .rv-viewer-comments.is-on {
+  background: var(--rv-fg);
+  color: var(--rv-card);
+  border-color: var(--rv-fg);
+}
+/* The Features popover was drawn for the board's header, opening down (an inline `top`); in the
+   corner it opens up. */
+.rv-viewer .rv-flags-pop {
+  top: auto !important;
+  margin-top: 0 !important;
+  bottom: calc(100% + 8px);
+}
+
+/* Live-page comment mode (live-layer.tsx). */
+.rv-live-ready { display: contents; }
+.rv-live-gate { position: fixed; inset: 0; z-index: 80; overflow: auto; background: var(--rv-card); }
+.rv-live-cancel {
+  position: fixed; top: 16px; right: 16px; z-index: 81;
+  border: 1px solid var(--rv-border); border-radius: 999px; background: var(--rv-card);
+  padding: 8px 16px; font: 700 13px/1 system-ui, sans-serif; color: var(--rv-fg); cursor: pointer;
+}
+.rv-live-banner {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2;
+  display: flex; flex-direction: row; align-items: center; gap: 12px;
+  border-radius: 999px; background: var(--rv-fg); color: var(--rv-card);
+  padding: 6px 6px 6px 16px; font-size: 12px; font-weight: 700;
+  box-shadow: 0 8px 24px oklch(0 0 0 / 0.18);
+}
+.rv-live-muted { font-weight: 500; opacity: 0.7; }
+.rv-live-done {
+  border-radius: 999px; padding: 4px 12px; color: inherit;
+  background: color-mix(in oklch, var(--rv-card) 15%, transparent);
+}
+.rv-live-done:hover { background: color-mix(in oklch, var(--rv-card) 25%, transparent); }

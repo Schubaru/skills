@@ -10,6 +10,15 @@
   },
   "plugins": [
     {
+      "name": "don-star",
+      "description": "A design-review board inside your Vite + React app: live screens, pinned comments, and an agent loop that turns them into code.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/don-star"
+      ]
+    },
+    {
       "name": "deviceroy",
       "description": "Screen-by-screen iOS 27 vs Android 17 platform audit, published as plain-language report pages.",
       "source": "./",
